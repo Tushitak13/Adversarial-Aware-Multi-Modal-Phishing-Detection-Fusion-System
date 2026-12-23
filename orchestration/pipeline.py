@@ -1,4 +1,4 @@
-from orchestration.mock import (
+from orchestration.mocks import (
     generate_all_detector_outputs,
     generate_mock_stage1_disagreement,
     generate_mock_stage2_reliability,
