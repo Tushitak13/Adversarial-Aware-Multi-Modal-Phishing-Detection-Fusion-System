@@ -44,7 +44,9 @@ def analyze_behavior(url: str) -> dict:
             page.on("popup", on_popup)
 
             try:
-                page.goto(url, timeout=10000)
+                response = page.goto(url, timeout=10000)
+                if response is None or response.status >= 400:
+                    raise RuntimeError("page returned an error status")
                 final_url = page.url
 
                 # Signal 1: redirect
