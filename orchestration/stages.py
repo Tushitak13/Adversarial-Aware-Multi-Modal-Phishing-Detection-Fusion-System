@@ -6,6 +6,25 @@ change the matching line below. pipeline.py never needs to change.
 """
 
 from orchestration import mocks
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from orchestration.detectors.behavior import analyze_behavior
+
+# Set to True to use the real behavior detector. Keep False while the
+# benchmark runs on mock data, otherwise the benchmark numbers change.
+USE_REAL_BEHAVIOR = False
+
+_executor = ThreadPoolExecutor(max_workers=4)
+
+
+def with_timeout(func, seconds):
+    """Wraps a detector so it gives up after 'seconds' instead of blocking."""
+    def wrapper(url):
+        future = _executor.submit(func, url)
+        try:
+            return future.result(timeout=seconds)
+        except FutureTimeout:
+            raise TimeoutError(f"took longer than {seconds}s")
+    return wrapper
 # Later, for example:
 # from orchestration.detectors.behavior import analyze_behavior
 # from person1_module import compute_disagreement
@@ -34,7 +53,8 @@ def build_pipeline_parts(scenario):
         "visual": mock_detector("visual"),      # later: analyze_visual
         "semantic": mock_detector("semantic"),  # later: analyze_semantic
         "url": mock_detector("url"),            # later: analyze_url
-        "behavior": mock_detector("behavior"),  # later: analyze_behavior
+        "behavior": (with_timeout(analyze_behavior, 20) if USE_REAL_BEHAVIOR
+                     else mock_detector("behavior")),  # later: analyze_behavior
     }
 
     stages = {
