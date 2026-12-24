@@ -116,7 +116,45 @@ def print_comparison_table(results):
         print(f"{name:<25} {metrics['accuracy']:<10} {metrics['precision']:<10} "
               f"{metrics['recall']:<10} {metrics['f1']:<10}")
 
+def save_results_csv(results, path):
+    """Saves the comparison table as a CSV file (opens in Excel)."""
+    import csv
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Approach", "Accuracy", "Precision", "Recall", "F1",
+                         "TP", "FP", "TN", "FN"])
+        for name, m in results.items():
+            cm = m["confusion_matrix"]
+            writer.writerow([name, m["accuracy"], m["precision"], m["recall"],
+                             m["f1"], cm["tp"], cm["fp"], cm["tn"], cm["fn"]])
 
+
+def save_results_chart(results, path):
+    """Saves a grouped bar chart comparing all approaches."""
+    import matplotlib
+    matplotlib.use("Agg")  # lets it save images without opening a window
+    import matplotlib.pyplot as plt
+
+    names = list(results.keys())
+    metric_names = ["accuracy", "precision", "recall", "f1"]
+    width = 0.2
+    x = list(range(len(names)))
+
+    fig, ax = plt.subplots(figsize=(11, 5))
+    for i, metric in enumerate(metric_names):
+        values = [results[n][metric] for n in names]
+        positions = [p + i * width for p in x]
+        ax.bar(positions, values, width, label=metric.capitalize())
+
+    ax.set_xticks([p + 1.5 * width for p in x])
+    ax.set_xticklabels(names, rotation=20)
+    ax.set_ylim(0, 1.1)
+    ax.set_ylabel("Score")
+    ax.set_title("Detector comparison: single detectors vs naive average vs full pipeline")
+    ax.legend()
+    plt.tight_layout()
+    plt.savefig(path, dpi=150)
+    plt.close()
 if __name__ == "__main__":
     results = {}
 
@@ -131,3 +169,11 @@ if __name__ == "__main__":
     print("\n--- Full details ---")
     for name, metrics in results.items():
         print(f"\n{name}: {metrics}")
+    out_dir = os.path.dirname(__file__)
+    save_results_csv(results, os.path.join(out_dir, "benchmark_results.csv"))
+    save_results_chart(results, os.path.join(out_dir, "benchmark_chart.png"))
+    print("\nSaved benchmark_results.csv and benchmark_chart.png in the evaluation folder")
+
+    save_results_csv(results, "benchmark_results.csv")
+    save_results_chart(results, "benchmark_chart.png")
+    
