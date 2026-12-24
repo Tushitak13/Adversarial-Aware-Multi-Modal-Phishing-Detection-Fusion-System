@@ -1,19 +1,8 @@
-from orchestration.mocks import (
-    generate_all_detector_outputs,
-    generate_mock_stage1_disagreement,
-    generate_mock_stage2_reliability,
-    generate_mock_stage3_adversarial,
-    generate_mock_stage4_trust,
-    generate_mock_stage5_conflict,
-    generate_mock_stage6_explanation,
-)
+from orchestration.stages import build_pipeline_parts
 
 
 def _safe_call(stage_name, func, fallback, warnings, *args):
-    """
-    Runs one stage. If it crashes (or returns nothing), we do NOT crash
-    the pipeline: we note what went wrong and use a simple backup answer.
-    """
+    """Runs one stage. If it crashes, note it and use a backup answer."""
     try:
         result = func(*args)
         if result is None:
@@ -25,7 +14,6 @@ def _safe_call(stage_name, func, fallback, warnings, *args):
 
 
 def _unknown_result(url, warnings):
-    """Used only when we have no detector results at all."""
     return {
         "url": url,
         "final_decision": {
@@ -42,26 +30,32 @@ def _unknown_result(url, warnings):
 
 def run_pipeline(url: str, scenario: str = "all_agree_safe") -> dict:
     """
-    Runs the full 6-stage pipeline. If any single stage fails, it is
-    replaced by a simple fallback, the failure is noted in 'warnings'
-    and in the rationale, and the rest of the pipeline keeps running.
+    Runs the 6-stage pipeline. Which function runs at each step is decided
+    in stages.py. If a detector or stage fails, it is skipped or replaced
+    by a fallback, and the failure is noted in 'warnings' and the rationale.
     """
     warnings = []
+    detectors, stages = build_pipeline_parts(scenario)
 
-    # Step 1: detectors
-    detector_outputs = _safe_call(
-        "detectors", generate_all_detector_outputs, {}, warnings, scenario
-    )
+    # Step 1: run each detector on its own, so one failure doesn't stop the rest
+    detector_outputs = {}
+    for name, detect in detectors.items():
+        try:
+            output = detect(url)
+            if not output:
+                raise ValueError("detector returned nothing")
+            detector_outputs[name] = output
+        except Exception as e:
+            warnings.append(f"detector '{name}' failed ({type(e).__name__}: {e}), skipped")
+
     if not detector_outputs:
         return _unknown_result(url, warnings)
 
-    # Backup answers for each stage, built from whichever detectors we have
+    # Backup answers, built from whichever detectors worked
     names = list(detector_outputs.keys())
     equal_weight = round(1 / len(names), 3)
-    scores = [o.get("score", 0.0) for o in detector_outputs.values()]
-    confs = [o.get("confidence", 0.0) for o in detector_outputs.values()]
-    avg_score = sum(scores) / len(scores)
-    avg_conf = sum(confs) / len(confs)
+    avg_score = sum(o.get("score", 0.0) for o in detector_outputs.values()) / len(names)
+    avg_conf = sum(o.get("confidence", 0.0) for o in detector_outputs.values()) / len(names)
 
     fallback1 = {"pairwise_disagreement": {}, "score_variance": 0.0, "max_disagreement_pair": []}
     fallback2 = {n: {"reliability_score": 0.5} for n in names}
@@ -73,28 +67,17 @@ def run_pipeline(url: str, scenario: str = "all_agree_safe") -> dict:
         "weights_used": {n: equal_weight for n in names},
     }
 
-    # Stages 1-5 (each one protected)
-    stage1_output = _safe_call(
-        "stage1_disagreement", generate_mock_stage1_disagreement,
-        fallback1, warnings, detector_outputs)
+    stage1_output = _safe_call("stage1_disagreement", stages["stage1"],
+                               fallback1, warnings, detector_outputs)
+    stage2_output = _safe_call("stage2_reliability", stages["stage2"],
+                               fallback2, warnings, detector_outputs)
+    stage3_output = _safe_call("stage3_adversarial", stages["stage3"],
+                               fallback3, warnings, detector_outputs, stage2_output)
+    stage4_output = _safe_call("stage4_trust", stages["stage4"],
+                               fallback4, warnings, detector_outputs, stage2_output, stage3_output)
+    stage5_output = _safe_call("stage5_conflict", stages["stage5"],
+                               fallback5, warnings, detector_outputs, stage4_output)
 
-    stage2_output = _safe_call(
-        "stage2_reliability", generate_mock_stage2_reliability,
-        fallback2, warnings, detector_outputs, scenario)
-
-    stage3_output = _safe_call(
-        "stage3_adversarial", generate_mock_stage3_adversarial,
-        fallback3, warnings, detector_outputs, stage2_output, scenario)
-
-    stage4_output = _safe_call(
-        "stage4_trust", generate_mock_stage4_trust,
-        fallback4, warnings, detector_outputs, stage2_output, stage3_output)
-
-    stage5_output = _safe_call(
-        "stage5_conflict", generate_mock_stage5_conflict,
-        fallback5, warnings, detector_outputs, stage4_output)
-
-    # Stage 6 backup: a plain threshold on the final score
     final_score = stage5_output.get("final_score", avg_score)
     fallback6 = {
         "final_decision": "phishing" if final_score >= 0.5 else "safe",
@@ -102,11 +85,9 @@ def run_pipeline(url: str, scenario: str = "all_agree_safe") -> dict:
         "final_confidence": stage5_output.get("final_confidence", avg_conf),
         "rationale": "Explanation stage unavailable; decision based on the final score only.",
     }
-    stage6_output = _safe_call(
-        "stage6_explanation", generate_mock_stage6_explanation,
-        fallback6, warnings, stage5_output, stage3_output, scenario)
+    stage6_output = _safe_call("stage6_explanation", stages["stage6"],
+                               fallback6, warnings, stage5_output, stage3_output)
 
-    # If anything failed, say so in the rationale
     if warnings and isinstance(stage6_output, dict):
         stage6_output = dict(stage6_output)
         stage6_output["rationale"] = (
@@ -130,21 +111,33 @@ def run_pipeline(url: str, scenario: str = "all_agree_safe") -> dict:
 
 
 if __name__ == "__main__":
+    from orchestration import mocks
+
     test_url = "http://example-suspicious-site.com"
 
-    print("--- Normal run (all_agree_safe) ---")
+    print("--- Normal run ---")
     print(run_pipeline(test_url, "all_agree_safe")["final_decision"])
 
-    print("\n--- Normal run (adversarial_pattern) ---")
-    print(run_pipeline(test_url, "adversarial_pattern")["final_decision"])
+    print("\n--- One DETECTOR broken (url) ---")
+    original_detectors = mocks.generate_all_detector_outputs
 
-    # Failure test: make stage 3 crash on purpose
+    def missing_url(scenario):
+        out = original_detectors(scenario)
+        del out["url"]
+        return out
+
+    mocks.generate_all_detector_outputs = missing_url
+    result = run_pipeline(test_url, "all_agree_safe")
+    print(result["final_decision"])
+    print("degraded:", result["degraded"])
+    mocks.generate_all_detector_outputs = original_detectors
+
+    print("\n--- One STAGE broken (stage 3) ---")
+
     def broken_stage(*args, **kwargs):
         raise RuntimeError("boom")
 
-    generate_mock_stage3_adversarial = broken_stage
-
-    print("\n--- Stage 3 deliberately broken ---")
+    mocks.generate_mock_stage3_adversarial = broken_stage
     result = run_pipeline(test_url, "all_agree_safe")
     print(result["final_decision"])
     print("degraded:", result["degraded"])
