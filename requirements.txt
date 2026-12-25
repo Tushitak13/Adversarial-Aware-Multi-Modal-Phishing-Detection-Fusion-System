@@ -3,3 +3,8 @@ opencv-python
 pillow
 rapidocr-onnxruntime
 pytest
+playwright
+ImageHash
+torch
+torchvision
+scikit-learn
