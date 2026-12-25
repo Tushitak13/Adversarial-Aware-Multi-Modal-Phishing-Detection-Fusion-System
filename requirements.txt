@@ -1,0 +1,5 @@
+numpy
+opencv-python
+pillow
+rapidocr-onnxruntime
+pytest
