@@ -89,8 +89,11 @@ def evaluate_naive_average(dataset):
     return compute_metrics(predictions, true_labels)
 
 
-def evaluate_full_pipeline(dataset):
-    """Approach (c): the full 6-stage arbitration pipeline."""
+def evaluate_full_pipeline(dataset, uncertain_as="safe"):
+    """
+    Approach (c): the full 6-stage arbitration pipeline.
+    uncertain_as: how to score an "uncertain" decision ("safe" or "phishing").
+    """
     predictions = []
     true_labels = []
 
@@ -98,9 +101,12 @@ def evaluate_full_pipeline(dataset):
         result = run_pipeline(entry["url"], scenario=entry["scenario"])
         decision = result["final_decision"]["final_decision"]
 
-        # pipeline can say "uncertain" - treat that as "safe" for
-        # scoring purposes since it's not a confident phishing call
-        predicted_label = "phishing" if decision == "phishing" else "safe"
+        if decision == "phishing":
+            predicted_label = "phishing"
+        elif decision == "uncertain":
+            predicted_label = uncertain_as
+        else:
+            predicted_label = "safe"
 
         predictions.append(predicted_label)
         true_labels.append(entry["true_label"])
@@ -163,6 +169,8 @@ if __name__ == "__main__":
 
     results["naive average"] = evaluate_naive_average(TEST_DATASET)
     results["full pipeline"] = evaluate_full_pipeline(TEST_DATASET)
+    results["pipeline (uncertain=phishing)"] = evaluate_full_pipeline(
+        TEST_DATASET, uncertain_as="phishing")
 
     print_comparison_table(results)
 
