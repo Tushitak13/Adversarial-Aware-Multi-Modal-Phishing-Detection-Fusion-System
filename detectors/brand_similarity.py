@@ -52,6 +52,22 @@ def extract_embedding(image_path):
         embedding = F.normalize(embedding, p=2, dim=1)
 
     return embedding.squeeze(0)
+
+
+def extract_region_embedding(region):
+    if region is None or region.size == 0:
+        raise ValueError("Invalid image region")
+
+    image = Image.fromarray(region[:, :, ::-1].copy()).convert("RGB")
+    tensor = _transform(image).unsqueeze(0)
+
+    model = get_model()
+
+    with torch.inference_mode():
+        embedding = model(tensor)
+        embedding = F.normalize(embedding, p=2, dim=1)
+
+    return embedding.squeeze(0)
     
 @lru_cache(maxsize=256)
 def _cached_embedding(image_path, modified_time):
@@ -84,9 +100,11 @@ def match_brand(image_path, reference_dir):
     reference_dir = Path(reference_dir)
 
     if not reference_dir.exists():
-        raise FileNotFoundError(f"Reference directory not found: {reference_dir}")
+        raise FileNotFoundError(
+            f"Reference directory not found: {reference_dir}"
+        )
 
-    reference_embedding = get_cached_embedding(reference_file)
+    reference_files = sorted(reference_dir.glob("*.png"))
 
     if not reference_files:
         return {
@@ -102,7 +120,7 @@ def match_brand(image_path, reference_dir):
     best_similarity = -1
 
     for reference_file in reference_files:
-        reference_embedding = extract_embedding(reference_file)
+        reference_embedding = get_cached_embedding(reference_file)
 
         similarity = compare_embeddings(
             query_embedding,
@@ -119,7 +137,6 @@ def match_brand(image_path, reference_dir):
         "matched_reference": best_match,
         "reason": "Closest reference found; identity not verified"
     }
-
 
 def identify_brand(image_path, references_root="data/brand_references"):
     references_root = Path(references_root)

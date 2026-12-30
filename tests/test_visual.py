@@ -1,6 +1,6 @@
 
 from PIL import Image, ImageDraw
-from detectors.visual_detector import analyze_screenshot
+from detectors.visual_detector import analyze_screenshot, analyze_brand_evidence
 
 
 def test_visual_detector_returns_valid_output(tmp_path):
@@ -29,3 +29,21 @@ def test_visual_detector_rejects_missing_image(tmp_path):
         assert False, "Expected FileNotFoundError"
     except FileNotFoundError:
         pass
+
+from detectors.visual_detector import analyze_brand_evidence
+
+
+def test_brand_evidence_identifies_reference_brands():
+    from pathlib import Path
+
+    root = Path("data/brand_references")
+
+    for brand_dir in root.iterdir():
+        if not brand_dir.is_dir():
+            continue
+
+        for image_path in brand_dir.glob("*.png"):
+            result = analyze_brand_evidence(image_path)
+
+            assert result["header_similarity"]
+            assert result["header_similarity"][0]["brand"] == brand_dir.name
